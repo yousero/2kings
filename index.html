@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Two-King Chess — Sacrifice Rule</title>
+<title>Two-King Chess — with Engine</title>
 <style>
   :root { --sq: 62px; }
   * { box-sizing: border-box; }
@@ -33,7 +33,6 @@
   .sq.dark.last  { background: #cfa94a; }
   .sq.check { box-shadow: inset 0 0 0 5px #e53935; }
   .sq.sel   { box-shadow: inset 0 0 0 5px #ffd54f; }
-
   .sq.hint::after {
     content: ""; position: absolute; width: 30%; height: 30%;
     border-radius: 50%; background: rgba(20,20,20,.30);
@@ -46,7 +45,6 @@
   .piece.w { color: #fff; text-shadow: 0 0 2px #000, 0 2px 3px rgba(0,0,0,.7), 0 0 7px rgba(0,0,0,.45); }
   .piece.b { color: #17181a; text-shadow: 0 0 2px rgba(255,255,255,.55), 0 2px 3px rgba(0,0,0,.35); }
 
-  /* promotion overlay */
   .promo-overlay {
     position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
     background: rgba(10,12,16,.72); border-radius: 8px; z-index: 10;
@@ -72,9 +70,8 @@
   .promo-btn.b { color: #111; background: #d8d8dc; }
   .promo-btn.b:hover { background: #eaeaea; }
 
-  /* side panel */
   .panel {
-    width: 268px; background: #1b1f28; border: 1px solid #2f3542; border-radius: 12px;
+    width: 280px; background: #1b1f28; border: 1px solid #2f3542; border-radius: 12px;
     padding: 16px; box-shadow: 0 18px 40px rgba(0,0,0,.45);
   }
   .panel h1 {
@@ -93,7 +90,7 @@
   .rules b { color: #c3cbd9; }
 
   .log {
-    height: 150px; overflow-y: auto; background: #141821; border: 1px solid #2a303c;
+    height: 140px; overflow-y: auto; background: #141821; border: 1px solid #2a303c;
     border-radius: 8px; padding: 6px 8px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   .log::-webkit-scrollbar { width: 7px; }
@@ -103,7 +100,7 @@
   .mv-w { color: #e8e8ea; }
   .mv-b { color: #a3adbf; }
 
-  .buttons { display: flex; gap: 8px; margin-top: 12px; }
+  .buttons { display: flex; gap: 8px; margin-top: 10px; }
   .buttons button {
     flex: 1; padding: 9px 10px; border-radius: 8px; border: 1px solid #3d4658;
     background: #2a3140; color: #dfe4ee; font-size: 13px; font-weight: 600; cursor: pointer;
@@ -111,6 +108,18 @@
   }
   .buttons button:hover { background: #363f52; }
   .buttons button:active { transform: translateY(1px); }
+  .buttons button:disabled { opacity: .45; cursor: not-allowed; }
+
+  .controls { margin-top: 10px; }
+  .controls label { display: block; font-size: 11px; color: #8d97ab; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .06em; }
+  .controls select {
+    width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #3d4658;
+    background: #242a35; color: #dfe4ee; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .engine-info {
+    margin-top: 10px; font-size: 11px; color: #7f8a9e; font-family: ui-monospace, monospace;
+    min-height: 16px;
+  }
 
   @media (max-width: 700px) { :root { --sq: 40px; } .panel { width: 100%; max-width: 340px; } }
 </style>
@@ -130,13 +139,35 @@
   <aside class="panel">
     <h1>Two-King Chess</h1>
     <div class="status" id="status">White to move</div>
+
     <div class="rules">
-      <p>Each side has <b>two kings</b> and <b>no queen</b>.</p>
-      <p>A king can be <b>captured</b> like any other piece — but you may <b>never capture the opponent's last king</b>.</p>
-      <p>With two kings, you may leave one (or both) in check and sacrifice it. Once you have only one king, it must not be left in check.</p>
+      <p>Each side has <b>two kings</b>, no queen. A king can be <b>captured</b> — but never the last one.</p>
+      <p>With two kings you may sacrifice one. With one king, it must not be left in check.</p>
       <p>No castling. Pawns promote to <b>king, rook, bishop or knight</b>.</p>
     </div>
+
+    <div class="controls">
+      <label for="modeSelect">Game mode</label>
+      <select id="modeSelect">
+        <option value="hh">Human vs Human</option>
+        <option value="he" selected>Human (White) vs Engine (Black)</option>
+        <option value="eh">Engine (White) vs Human (Black)</option>
+        <option value="ee">Engine vs Engine</option>
+      </select>
+    </div>
+
+    <div class="controls">
+      <label for="difficultySelect">Engine strength</label>
+      <select id="difficultySelect">
+        <option value="easy">Easy</option>
+        <option value="medium" selected>Medium</option>
+        <option value="hard">Hard</option>
+      </select>
+    </div>
+
     <div class="log" id="log"></div>
+    <div class="engine-info" id="engineInfo"></div>
+
     <div class="buttons">
       <button id="newBtn">New Game</button>
       <button id="undoBtn">Undo</button>
@@ -146,7 +177,7 @@
 
 <script>
 /* ============================================================
-   Constants & helpers
+   Constants
    ============================================================ */
 const GLYPH = { k: '♚', r: '♜', b: '♝', n: '♞', p: '♟' };
 
@@ -155,7 +186,6 @@ const KING_DELTAS   = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
 const BISHOP_DIRS   = [[-1,-1],[-1,1],[1,-1],[1,1]];
 const ROOK_DIRS     = [[-1,0],[1,0],[0,-1],[0,1]];
 
-// Board index 0..63, index 0 = a8 (top-left), index 63 = h1 (bottom-right)
 const START = [
   'r','n','b','k','k','b','n','r',
   'p','p','p','p','p','p','p','p',
@@ -167,11 +197,78 @@ const START = [
   'R','N','B','K','K','B','N','R'
 ];
 
-const boardEl     = document.getElementById('board');
-const statusEl    = document.getElementById('status');
-const logEl       = document.getElementById('log');
-const promoOverlay= document.getElementById('promoOverlay');
-const promoChoices= document.getElementById('promoChoices');
+/* Evaluation tables */
+const VALUES = { p: 100, n: 320, b: 330, r: 500, k: 600 };
+
+const PST = {
+  p: [
+      0,  0,  0,  0,  0,  0,  0,  0,
+     50, 50, 50, 50, 50, 50, 50, 50,
+     10, 10, 20, 30, 30, 20, 10, 10,
+      5,  5, 10, 25, 25, 10,  5,  5,
+      0,  0,  0, 20, 20,  0,  0,  0,
+      5, -5,-10,  0,  0,-10, -5,  5,
+      5, 10, 10,-20,-20, 10, 10,  5,
+      0,  0,  0,  0,  0,  0,  0,  0
+  ],
+  n: [
+    -50,-40,-30,-30,-30,-30,-40,-50,
+    -40,-20,  0,  0,  0,  0,-20,-40,
+    -30,  0, 10, 15, 15, 10,  0,-30,
+    -30,  5, 15, 20, 20, 15,  5,-30,
+    -30,  0, 15, 20, 20, 15,  0,-30,
+    -30,  5, 10, 15, 15, 10,  5,-30,
+    -40,-20,  0,  5,  5,  0,-20,-40,
+    -50,-40,-30,-30,-30,-30,-40,-50
+  ],
+  b: [
+    -20,-10,-10,-10,-10,-10,-10,-20,
+    -10,  0,  0,  0,  0,  0,  0,-10,
+    -10,  0,  5, 10, 10,  5,  0,-10,
+    -10,  5,  5, 10, 10,  5,  5,-10,
+    -10,  0, 10, 10, 10, 10,  0,-10,
+    -10, 10, 10, 10, 10, 10, 10,-10,
+    -10,  5,  0,  0,  0,  0,  5,-10,
+    -20,-10,-10,-10,-10,-10,-10,-20
+  ],
+  r: [
+      0,  0,  0,  0,  0,  0,  0,  0,
+      5, 10, 10, 10, 10, 10, 10,  5,
+     -5,  0,  0,  0,  0,  0,  0, -5,
+     -5,  0,  0,  0,  0,  0,  0, -5,
+     -5,  0,  0,  0,  0,  0,  0, -5,
+     -5,  0,  0,  0,  0,  0,  0, -5,
+     -5,  0,  0,  0,  0,  0,  0, -5,
+      0,  0,  0,  5,  5,  0,  0,  0
+  ],
+  k: [
+    -30,-40,-40,-50,-50,-40,-40,-30,
+    -30,-40,-40,-50,-50,-40,-40,-30,
+    -30,-40,-40,-50,-50,-40,-40,-30,
+    -30,-40,-40,-50,-50,-40,-40,-30,
+    -20,-30,-30,-40,-40,-30,-30,-20,
+    -10,-20,-20,-20,-20,-20,-20,-10,
+     20, 20,  0,  0,  0,  0, 20, 20,
+     20, 30, 10,  0,  0, 10, 30, 20
+  ]
+};
+
+const MIRROR_SQ = new Array(64);
+for (let sq = 0; sq < 64; sq++) {
+  MIRROR_SQ[sq] = (7 - (sq >> 3)) * 8 + (sq & 7);
+}
+
+/* ============================================================
+   DOM refs
+   ============================================================ */
+const boardEl      = document.getElementById('board');
+const statusEl     = document.getElementById('status');
+const logEl        = document.getElementById('log');
+const promoOverlay = document.getElementById('promoOverlay');
+const promoChoices = document.getElementById('promoChoices');
+const modeSelect   = document.getElementById('modeSelect');
+const diffSelect   = document.getElementById('difficultySelect');
+const engineInfoEl = document.getElementById('engineInfo');
 
 const squares = [];
 
@@ -179,7 +276,7 @@ const squares = [];
    Game state
    ============================================================ */
 let board, turn, epTarget, selected, legalForSelected,
-    lastMove, gameOver, history, moveLog, promoPending;
+    lastMove, gameOver, history, moveLog, promoPending, engineThinking;
 
 function colorOf(ch) { return ch === ch.toUpperCase() ? 'w' : 'b'; }
 function other(c)    { return c === 'w' ? 'b' : 'w'; }
@@ -200,7 +297,6 @@ function countKings(b, color) {
 function isAttacked(b, sq, byColor) {
   const r = sq >> 3, c = sq & 7;
 
-  // Pawns: a white pawn at (r+1, c±1) attacks (r,c); black pawn at (r-1, c±1)
   const pDir = byColor === 'w' ? 1 : -1;
   for (const dc of [-1, 1]) {
     const rr = r + pDir, cc = c + dc;
@@ -210,7 +306,6 @@ function isAttacked(b, sq, byColor) {
     }
   }
 
-  // Knights
   for (const [dr, dc] of KNIGHT_DELTAS) {
     const rr = r + dr, cc = c + dc;
     if (rr < 0 || rr > 7 || cc < 0 || cc > 7) continue;
@@ -218,7 +313,6 @@ function isAttacked(b, sq, byColor) {
     if (p && colorOf(p) === byColor && p.toLowerCase() === 'n') return true;
   }
 
-  // Kings (adjacent)
   for (const [dr, dc] of KING_DELTAS) {
     const rr = r + dr, cc = c + dc;
     if (rr < 0 || rr > 7 || cc < 0 || cc > 7) continue;
@@ -226,7 +320,6 @@ function isAttacked(b, sq, byColor) {
     if (p && colorOf(p) === byColor && p.toLowerCase() === 'k') return true;
   }
 
-  // Rooks
   for (const [dr, dc] of ROOK_DIRS) {
     let rr = r + dr, cc = c + dc;
     while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) {
@@ -239,7 +332,6 @@ function isAttacked(b, sq, byColor) {
     }
   }
 
-  // Bishops
   for (const [dr, dc] of BISHOP_DIRS) {
     let rr = r + dr, cc = c + dc;
     while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) {
@@ -284,7 +376,6 @@ function pseudoMoves(b, sq, ep) {
   const mk = (to, extra) => moves.push(Object.assign({ from: sq, to, color, piece: type }, extra || {}));
   const isEnemy = p => p && colorOf(p) !== color;
 
-  /* --- Pawn --- */
   if (type === 'p') {
     const dir       = color === 'w' ? -1 : 1;
     const startRank = color === 'w' ? 6 : 1;
@@ -314,7 +405,6 @@ function pseudoMoves(b, sq, ep) {
     }
   }
 
-  /* --- Knight --- */
   if (type === 'n') {
     for (const [dr, dc] of KNIGHT_DELTAS) {
       const rr = r + dr, cc = c + dc;
@@ -324,7 +414,6 @@ function pseudoMoves(b, sq, ep) {
     }
   }
 
-  /* --- Bishop / Rook --- */
   if (type === 'b' || type === 'r') {
     const dirs = type === 'b' ? BISHOP_DIRS : ROOK_DIRS;
     for (const [dr, dc] of dirs) {
@@ -341,7 +430,6 @@ function pseudoMoves(b, sq, ep) {
     }
   }
 
-  /* --- King --- */
   if (type === 'k') {
     for (const [dr, dc] of KING_DELTAS) {
       const rr = r + dr, cc = c + dc;
@@ -360,7 +448,6 @@ function applyMove(b, mv) {
   nb[mv.from] = null;
 
   if (mv.ep) {
-    // captured pawn sits on the same file, one rank behind the destination
     const capSq = mv.to + (mv.color === 'w' ? 8 : -8);
     nb[capSq] = null;
   }
@@ -383,15 +470,15 @@ function legalMovesFor(b, color, ep) {
     if (!ch || colorOf(ch) !== color) continue;
     for (const mv of pseudoMoves(b, sq, ep)) {
 
-      // Rule 1: you may NEVER capture the opponent's last king.
+      // Never capture the opponent's last king
       if (mv.capture) {
         const captured = b[mv.to];
         if (captured && captured.toLowerCase() === 'k') {
-          if (oppKings - 1 === 0) continue; // illegal — that would be the last king
+          if (oppKings - 1 === 0) continue;
         }
       }
 
-      // Rule 2: if you only have one king left, you must not leave it in check.
+      // With only one king, it must not be left in check
       if (myKings === 1) {
         const nb = applyMove(b, mv);
         if (kingInCheck(nb, color)) continue;
@@ -402,6 +489,174 @@ function legalMovesFor(b, color, ep) {
   }
   return out;
 }
+
+/* ============================================================
+   Engine
+   ============================================================ */
+const Engine = {
+  MATE: 1000000,
+  INF: 10000000,
+
+  evaluate(board, color) {
+    let score = 0;
+    let wKings = 0, bKings = 0;
+    let wKingSq = -1, bKingSq = -1;
+
+    for (let sq = 0; sq < 64; sq++) {
+      const ch = board[sq];
+      if (!ch) continue;
+      const c = colorOf(ch);
+      const t = ch.toLowerCase();
+      const val = VALUES[t] + (c === 'w' ? PST[t][sq] : PST[t][MIRROR_SQ[sq]]);
+
+      if (c === 'w') {
+        score += val;
+        if (t === 'k') { wKings++; if (wKingSq < 0) wKingSq = sq; }
+      } else {
+        score -= val;
+        if (t === 'k') { bKings++; if (bKingSq < 0) bKingSq = sq; }
+      }
+    }
+
+    // Penalty if a side's last king is under attack (restricts moves)
+    if (wKings === 1 && wKingSq >= 0 && isAttacked(board, wKingSq, 'b')) score -= 100;
+    if (bKings === 1 && bKingSq >= 0 && isAttacked(board, bKingSq, 'w')) score += 100;
+
+    return color === 'w' ? score : -score;
+  },
+
+  captureScore(mv, board) {
+    let s = 0;
+    if (mv.capture) {
+      const victim = board[mv.to];
+      const victimVal = victim ? VALUES[victim.toLowerCase()] : 0;
+      s += victimVal * 10 - (VALUES[mv.piece] || 0);
+    }
+    if (mv.promo) s += (VALUES[mv.promo] || 0) * 8;
+    return s;
+  },
+
+  computeEp(mv) {
+    if (mv.piece === 'p' && Math.abs(mv.to - mv.from) === 16) {
+      return (mv.from + mv.to) / 2;
+    }
+    return null;
+  },
+
+  quiesce(board, color, alpha, beta, ep, qdepth) {
+    if (qdepth === undefined) qdepth = 8;
+    if (qdepth === 0) return this.evaluate(board, color);
+
+    const moves = legalMovesFor(board, color, ep);
+    if (moves.length === 0) {
+      return kingInCheck(board, color) ? -this.MATE : 0;
+    }
+
+    const standPat = this.evaluate(board, color);
+    if (standPat >= beta) return beta;
+    if (standPat > alpha) alpha = standPat;
+
+    const tactical = moves.filter(m => m.capture || m.promo);
+    if (tactical.length === 0) return alpha;
+
+    tactical.sort((a, b) => this.captureScore(b, board) - this.captureScore(a, board));
+
+    for (const mv of tactical) {
+      const nb = applyMove(board, mv);
+      const newEp = this.computeEp(mv);
+      const score = -this.quiesce(nb, other(color), -beta, -alpha, newEp, qdepth - 1);
+      if (score >= beta) return beta;
+      if (score > alpha) alpha = score;
+    }
+
+    return alpha;
+  },
+
+  negamax(board, color, depth, alpha, beta, ep, ply) {
+    if (depth === 0) return this.quiesce(board, color, alpha, beta, ep);
+
+    const moves = legalMovesFor(board, color, ep);
+    if (moves.length === 0) {
+      if (kingInCheck(board, color)) return -this.MATE + ply;
+      return 0;
+    }
+
+    moves.sort((a, b) => this.captureScore(b, board) - this.captureScore(a, board));
+
+    let best = -this.INF;
+    for (const mv of moves) {
+      const nb = applyMove(board, mv);
+      const newEp = this.computeEp(mv);
+      const score = -this.negamax(nb, other(color), depth - 1, -beta, -alpha, newEp, ply + 1);
+      if (score > best) best = score;
+      if (score > alpha) alpha = score;
+      if (alpha >= beta) break;
+    }
+
+    return best;
+  },
+
+  searchRoot(board, color, ep, depth, startTime, timeLimit) {
+    let bestMove = null;
+    let bestScore = -this.INF;
+    let alpha = -this.INF;
+    let aborted = false;
+
+    const moves = legalMovesFor(board, color, ep);
+    if (moves.length === 0) return { move: null, score: -this.MATE, aborted: false };
+
+    moves.sort((a, b) => this.captureScore(b, board) - this.captureScore(a, board));
+
+    for (const mv of moves) {
+      if (Date.now() - startTime > timeLimit) { aborted = true; break; }
+      const nb = applyMove(board, mv);
+      const newEp = this.computeEp(mv);
+      const score = -this.negamax(nb, other(color), depth - 1, -this.INF, -alpha, newEp, 1);
+      if (score > bestScore) {
+        bestScore = score;
+        bestMove = mv;
+      }
+      if (score > alpha) alpha = score;
+    }
+
+    return { move: bestMove, score: bestScore, aborted };
+  },
+
+  findBestMove(board, color, ep, timeLimitMs, maxDepth) {
+    if (maxDepth === undefined) maxDepth = 6;
+    const start = Date.now();
+    let bestMove = null;
+    let bestScore = -this.INF;
+    let completedDepth = 0;
+
+    // Depth 1 always completes (fast)
+    const d1 = this.searchRoot(board, color, ep, 1, start, Infinity);
+    if (!d1.move) return null;
+    bestMove = d1.move;
+    bestScore = d1.score;
+    completedDepth = 1;
+
+    for (let depth = 2; depth <= maxDepth; depth++) {
+      if (Date.now() - start > timeLimitMs * 0.45) break;
+      const result = this.searchRoot(board, color, ep, depth, start, timeLimitMs);
+      if (result.move) {
+        bestMove = result.move;
+        bestScore = result.score;
+        completedDepth = depth;
+      }
+      if (result.aborted) break;
+      if (bestScore > this.MATE - 1000) break; // found a forced mate
+    }
+
+    return { move: bestMove, score: bestScore, depth: completedDepth, time: Date.now() - start };
+  }
+};
+
+const DIFFICULTY = {
+  easy:   { time: 250,  depth: 2 },
+  medium: { time: 1000, depth: 4 },
+  hard:   { time: 2000, depth: 6 }
+};
 
 /* ============================================================
    Rendering
@@ -470,6 +725,11 @@ function updateStatus() {
     return;
   }
 
+  if (engineThinking) {
+    statusEl.textContent = 'Engine is thinking…';
+    return;
+  }
+
   if (inCheck.length > 0) {
     statusEl.classList.add('check');
     if (myKings === 1) {
@@ -515,7 +775,6 @@ function applyAndFinish(mv) {
   const piece = board[mv.from];
   const nb = applyMove(board, mv);
 
-  // En passant target for the next move
   let newEp = null;
   if (piece.toLowerCase() === 'p' && Math.abs(mv.to - mv.from) === 16) {
     newEp = (mv.from + mv.to) / 2;
@@ -532,12 +791,13 @@ function applyAndFinish(mv) {
   updateStatus();
   render();
   updateMoveLog();
+
+  maybeEngineTurn();
 }
 
 function onClick(sq) {
-  if (gameOver || promoPending) return;
+  if (gameOver || promoPending || engineThinking) return;
 
-  // 1) Try to move to the clicked square
   if (selected !== null) {
     const cands = legalForSelected.filter(m => m.to === sq);
     if (cands.length) {
@@ -547,7 +807,6 @@ function onClick(sq) {
     }
   }
 
-  // 2) Select a piece of the side to move
   const ch = board[sq];
   if (ch && colorOf(ch) === turn) {
     if (selected === sq) {
@@ -592,6 +851,52 @@ function showPromotion(cands) {
 }
 
 /* ============================================================
+   Engine turn handling
+   ============================================================ */
+function engineColorForMode() {
+  const mode = modeSelect.value;
+  if (mode === 'he') return 'b';
+  if (mode === 'eh') return 'w';
+  if (mode === 'ee') return turn;   // both sides are engine
+  return null;                       // human vs human
+}
+
+function maybeEngineTurn() {
+  if (gameOver || promoPending || engineThinking) return;
+  if (engineColorForMode() !== turn) return;
+  engineMove();
+}
+
+function engineMove() {
+  if (gameOver || promoPending || engineThinking) return;
+
+  engineThinking = true;
+  updateStatus();
+
+  setTimeout(() => {
+    const diff = DIFFICULTY[diffSelect.value] || DIFFICULTY.medium;
+    const result = Engine.findBestMove(board, turn, epTarget, diff.time, diff.depth);
+
+    engineThinking = false;
+
+    if (!result || !result.move) {
+      updateStatus();
+      return;
+    }
+
+    const mv = result.move;
+    const scoreText = Math.abs(result.score) > Engine.MATE - 1000
+      ? (result.score > 0 ? 'mate in ' + Math.ceil((Engine.MATE - result.score) / 2) : 'being mated')
+      : (result.score / 100).toFixed(2);
+
+    engineInfoEl.textContent =
+      'Engine: ' + Math.round(result.time) + 'ms  depth ' + result.depth + '  eval ' + scoreText;
+
+    applyAndFinish(mv);
+  }, 60);
+}
+
+/* ============================================================
    Game control
    ============================================================ */
 function newGame() {
@@ -605,34 +910,48 @@ function newGame() {
   history = [];
   moveLog = [];
   promoPending = null;
+  engineThinking = false;
   promoOverlay.classList.remove('show');
+  engineInfoEl.textContent = '';
 
   updateStatus();
   render();
   updateMoveLog();
+
+  maybeEngineTurn();
 }
 
-function undo() {
-  if (history.length === 0) return;
+function popMove() {
   const prev = history.pop();
   board = prev.board;
   turn = prev.turn;
   epTarget = prev.epTarget;
   lastMove = prev.lastMove;
   moveLog.pop();
+}
+
+function undo() {
+  if (history.length === 0 || engineThinking) return;
+
+  popMove();
   selected = null;
   legalForSelected = [];
   gameOver = false;
   promoPending = null;
   promoOverlay.classList.remove('show');
+  engineInfoEl.textContent = '';
 
   updateStatus();
   render();
   updateMoveLog();
+
+  // If it's the engine's turn now, let it move again
+  setTimeout(maybeEngineTurn, 120);
 }
 
 document.getElementById('newBtn').addEventListener('click', newGame);
 document.getElementById('undoBtn').addEventListener('click', undo);
+modeSelect.addEventListener('change', () => { setTimeout(maybeEngineTurn, 150); });
 
 /* ============================================================
    Boot
