@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Two-King Chess</title>
+<title>Two-King Chess — Sacrifice Rule</title>
 <style>
   :root { --sq: 62px; }
   * { box-sizing: border-box; }
@@ -131,10 +131,10 @@
     <h1>Two-King Chess</h1>
     <div class="status" id="status">White to move</div>
     <div class="rules">
-      <p>Each side has <b>two kings</b> and <b>no queen</b>. Neither king may be left in check.</p>
-      <p>Both kings can be in check at once — if no legal move saves them, that side loses.</p>
-      <p>Kings may never stand next to each other. No castling.</p>
-      <p>Pawns promote to <b>king, rook, bishop or knight</b>.</p>
+      <p>Each side has <b>two kings</b> and <b>no queen</b>.</p>
+      <p>A king can be <b>captured</b> like any other piece — but you may <b>never capture the opponent's last king</b>.</p>
+      <p>With two kings, you may leave one (or both) in check and sacrifice it. Once you have only one king, it must not be left in check.</p>
+      <p>No castling. Pawns promote to <b>king, rook, bishop or knight</b>.</p>
     </div>
     <div class="log" id="log"></div>
     <div class="buttons">
@@ -184,6 +184,15 @@ let board, turn, epTarget, selected, legalForSelected,
 function colorOf(ch) { return ch === ch.toUpperCase() ? 'w' : 'b'; }
 function other(c)    { return c === 'w' ? 'b' : 'w'; }
 function sqName(sq)  { return 'abcdefgh'[sq & 7] + (8 - (sq >> 3)); }
+
+function countKings(b, color) {
+  let n = 0;
+  for (let sq = 0; sq < 64; sq++) {
+    const ch = b[sq];
+    if (ch && ch.toLowerCase() === 'k' && colorOf(ch) === color) n++;
+  }
+  return n;
+}
 
 /* ============================================================
    Attack detection
@@ -365,13 +374,30 @@ function applyMove(b, mv) {
 
 function legalMovesFor(b, color, ep) {
   const out = [];
+  const myKings = countKings(b, color);
+  const opp = other(color);
+  const oppKings = countKings(b, opp);
+
   for (let sq = 0; sq < 64; sq++) {
     const ch = b[sq];
     if (!ch || colorOf(ch) !== color) continue;
     for (const mv of pseudoMoves(b, sq, ep)) {
-      const nb = applyMove(b, mv);
-      // Legal only if NONE of this side's kings is left in check
-      if (!kingInCheck(nb, color)) out.push(mv);
+
+      // Rule 1: you may NEVER capture the opponent's last king.
+      if (mv.capture) {
+        const captured = b[mv.to];
+        if (captured && captured.toLowerCase() === 'k') {
+          if (oppKings - 1 === 0) continue; // illegal — that would be the last king
+        }
+      }
+
+      // Rule 2: if you only have one king left, you must not leave it in check.
+      if (myKings === 1) {
+        const nb = applyMove(b, mv);
+        if (kingInCheck(nb, color)) continue;
+      }
+
+      out.push(mv);
     }
   }
   return out;
@@ -429,6 +455,7 @@ function updateStatus() {
   const moves = legalMovesFor(board, turn, epTarget);
   const inCheck = kingsInCheck(board, turn);
   const sideName = turn === 'w' ? 'White' : 'Black';
+  const myKings = countKings(board, turn);
 
   statusEl.className = 'status';
 
@@ -445,8 +472,11 @@ function updateStatus() {
 
   if (inCheck.length > 0) {
     statusEl.classList.add('check');
-    statusEl.textContent = sideName + ' to move — CHECK!' +
-      (inCheck.length === 2 ? ' (both kings!)' : '');
+    if (myKings === 1) {
+      statusEl.textContent = sideName + ' to move — CHECK! (last king must escape)';
+    } else {
+      statusEl.textContent = sideName + ' to move — CHECK! (a king may be sacrificed)';
+    }
   } else {
     statusEl.textContent = sideName + ' to move';
   }
